@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Blockchain Secure Voting</title>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.2/dist/ethers.umd.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 40px auto; padding: 0 16px; }
+    input, button { padding: 10px; margin: 4px 0; width: 100%; box-sizing: border-box; }
+    button { cursor: pointer; }
+    .card { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    #msg { color: #0a5; white-space: pre-wrap; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h2>Blockchain-Based Secure Voting</h2>
+
+  <div class="card">
+    <h3>1. Voter Login</h3>
+    <input id="roll" placeholder="Roll No (e.g. 101)" />
+    <input id="pass" type="password" placeholder="Password (e.g. pass101)" />
+    <button onclick="login()">Login</button>
+  </div>
+
+  <div class="card">
+    <h3>2. Vote</h3>
+    <button onclick="connectWallet()">Connect MetaMask</button>
+    <div id="candidates"></div>
+  </div>
+
+  <div class="card">
+    <h3>3. Results</h3>
+    <button onclick="loadTally()">Refresh Tally</button>
+    <div id="tally"></div>
+  </div>
+
+  <div id="msg"></div>
+
+<script>
+const ABI = [
+  "function castBallot(uint256 electionId, uint256 candidateId, bytes32 authHash)",
+  "function getElection(uint256) view returns (string,uint256,uint256,bool,string[])",
+  "function getTally(uint256) view returns (uint256[])"
+];
+let cfg, authHash, signer, contract, names = [];
+const msg = (t) => (document.getElementById("msg").textContent = t);
+
+async function init() {
+  const r = await fetch("/api/config");
+  cfg = await r.json();
+  if (cfg.error) return msg(cfg.error);
+}
+init();
+
+async function login() {
+  const r = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rollNo: roll.value, password: pass.value }),
+  });
+  const d = await r.json();
+  if (!r.ok) return msg(d.error);
+  authHash = d.authHash;
+  msg(`Welcome ${d.name}. One-time authorization issued. Now connect your wallet.`);
+}
+
+async function connectWallet() {
+  if (!window.ethereum) return msg("Please install MetaMask");
+  const provider = new ethers.BrowserProvider(window.ethereum);
+  signer = await provider.getSigner();
+  contract = new ethers.Contract(cfg.address, ABI, signer);
+  const e = await contract.getElection(cfg.electionId);
+  names = e[4];
+  document.getElementById("candidates").innerHTML = names
+    .map((n, i) => `<button onclick="vote(${i})">Vote for ${n}</button>`).join("");
+  msg(`Connected. Election: ${e[0]}`);
+}
+
+async function vote(id) {
+  if (!authHash) return msg("Login first to get an authorization");
+  try {
+    const tx = await contract.castBallot(cfg.electionId, id, authHash);
+    msg("Transaction sent: " + tx.hash);
+    await tx.wait();
+    msg("Vote recorded! Tx hash: " + tx.hash);
+    authHash = null;
+    loadTally();
+  } catch (e) { msg("Rejected: " + (e.reason || e.shortMessage || e.message)); }
+}
+
+async function loadTally() {
+  const c = contract || new ethers.Contract(cfg.address, ABI, new ethers.JsonRpcProvider("http://127.0.0.1:8545"));
+  const t = await c.getTally(cfg.electionId);
+  document.getElementById("tally").innerHTML = t
+    .map((v, i) => `<p>${names[i] || "Candidate " + i}: <b>${v}</b></p>`).join("");
+}
+</script>
+</body>
+</html>
